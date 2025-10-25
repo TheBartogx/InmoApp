@@ -1,0 +1,619 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  name      String
+  lastName  String?
+  avatarUrl String?
+  jobTitle  String?
+  bioShort  String?
+  languages String[] @default([])
+  coverageArea String?
+  role      Role     @default(CLIENTE)
+  isActive  Boolean  @default(true)
+  mfaEnabled Boolean @default(false)
+  mfaSecret  String?
+  mfaTempSecret String?
+  phones    String[] @default([])
+  whatsapp  String?
+  socials   Json?
+  notifyEmail Boolean @default(true)
+  notifyPush  Boolean @default(false)
+  availability Json?
+  signatureTemplates Json?
+  featureFlags String[] @default([])
+  requiresModeration Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relación empresa-cliente
+  assignedToId     Int?
+  assignedTo       User?      @relation("Assignments", fields: [assignedToId], references: [id])
+  clients          User[]     @relation("Assignments")
+  // 👇 Relación inversa a ChatRoom y Message
+  chatRoomsStarted ChatRoom[] @relation("ChatRoomUser")
+  chatRoomsTarget  ChatRoom[] @relation("ChatRoomTarget")
+  messages         Message[]
+
+  // Publicaciones y leads
+  publications            Publication[]        @relation("PublicationAuthor")
+  companyPublications     Publication[]        @relation("PublicationCompany")
+  assignedLeads           Lead[]               @relation("LeadAssignee")
+  companyProfile          CompanyProfile?
+  publicationHistoryActs  PublicationHistory[] @relation("PublicationHistoryActor")
+  apiKeys                 ApiKey[]             @relation("UserApiKeys")
+  sessions               Session[]
+  passwordResetTokens    PasswordResetToken[]
+  auditLogs              AuditLog[]           @relation("AuditActor")
+  savedSearches          SavedSearch[]
+  favorites              Favorite[]
+  notificationTemplates  NotificationTemplate[]
+  webhookEndpoints       WebhookEndpoint[]
+  reportsAuthored        UserReport[]
+  reviewItemsReviewed    ReviewItem[]         @relation("UserReviewedItems")
+  incidentsCompany       Incident[]
+  incidentsCreated       Incident[]           @relation("IncidentCreatedBy")
+  incidentsAssigned      Incident[]           @relation("IncidentAssignedTo")
+  notificationPreferences NotificationPreference[]
+  notificationsReceived   Notification[]
+  companyNotifications    Notification[]      @relation("CompanyNotifications")
+}
+
+enum Role {
+  CLIENTE
+  EMPRESA
+  SOPORTE
+  ADMIN
+}
+
+model ChatRoom {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Usuario que inicia el chat (cliente, empresa o soporte)
+  userId Int?
+  user   User? @relation("ChatRoomUser", fields: [userId], references: [id])
+
+  // Invitado (no logueado)
+  guestId    String?
+  guestName  String?
+  guestEmail String?
+
+  // Usuario destino (empresa, cliente o soporte)
+  targetUserId Int?
+  targetUser   User? @relation("ChatRoomTarget", fields: [targetUserId], references: [id])
+
+  // Rol destino (solo útil para invitados: SOPORTE, CLIENTE, etc.)
+  targetRole Role?
+
+  // Tema o propósito del chat
+  topic  String?
+  status ChatRoomStatus @default(OPEN)
+
+  messages Message[]
+
+  @@unique([userId, targetUserId, guestId, status])
+  @@index([userId])
+  @@index([targetUserId])
+}
+
+model Message {
+  id         String     @id @default(cuid())
+  createdAt  DateTime   @default(now())
+  content    String
+  senderType SenderType
+
+  // Relación con la sala
+  roomId String
+  room   ChatRoom @relation(fields: [roomId], references: [id])
+
+  // Usuario autenticado que envió (opcional)
+  userId Int?
+  user   User? @relation(fields: [userId], references: [id])
+
+  // Invitado (si no está logueado)
+  guestId String?
+
+  // Nombre visible en los mensajes
+  senderName String?
+}
+
+enum ChatRoomStatus {
+  OPEN
+  CLOSED
+}
+
+enum SenderType {
+  USER
+  GUEST
+  AGENT
+  SYSTEM
+}
+
+// Información extendida para usuarios con rol EMPRESA
+model CompanyProfile {
+  userId   Int   @id
+  user     User  @relation(fields: [userId], references: [id])
+
+  legalName     String?
+  tradeName     String?
+  taxId         String? // CUIT/NIF
+  logoUrl       String?
+  coverUrl      String?
+  bio           String?
+  website       String?
+  allowedEmailDomain String?
+  phones        String[] @default([])
+  branches      Json?
+  preferences   Json?
+  // i18n / multi-moneda / unidades
+  locale        String?
+  defaultCurrency String?
+  unitSystem    String?
+  integrations  Json?
+  plan          String?
+  billing       Json?
+  facebook      String?
+  instagram     String?
+  linkedin      String?
+  youtube       String?
+  tiktok        String?
+}
+
+// Publicaciones inmobiliarias (núcleo)
+model Publication {
+  id           Int         @id @default(autoincrement())
+  slug         String      @unique
+  code         String?     @unique
+  shortCode    String?     @unique
+  status       PubStatus   @default(DRAFT)
+  priority     PubPriority @default(NORMAL)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  publishedAt  DateTime?
+  expiresAt    DateTime?
+  scheduledAt  DateTime?
+  availableImmediate Boolean @default(true)
+  availableFrom  DateTime?
+
+  operation    Operation
+  type         PropertyType
+
+  title        String
+  subtitle     String?
+  description  String?
+  tags         String[]
+  seoDescription String?
+  ogTitle        String?
+  ogDescription  String?
+  ogImageUrl     String?
+  canonicalUrl   String?
+  sitemapInclude Boolean    @default(true)
+  noIndex        Boolean    @default(false)
+  hreflang       String?
+
+  price        Int?
+  currency     String?
+  showPrice    Boolean     @default(true)
+  pricePeriod  PricePeriod?
+  expenseExpensas Int?
+  expenseAbl      Int?
+  expenseAgua     Int?
+  expenseLuz      Int?
+  expenseGas      Int?
+
+  address      String?
+  address2     String?
+  neighborhood String?
+  city         String?
+  state        String?
+  province     String?
+  country      String?
+  postalCode   String?
+  lat          Float?
+  lon          Float?
+  mapLink      String?
+  locationRefs String?
+
+  totalArea    Float?
+  coveredArea  Float?
+  uncoveredArea Float?
+  semiCoveredArea Float?
+  frontMeters  Float?
+  backMeters   Float?
+  lengthMeters Float?
+  widthMeters  Float?
+  heightMeters Float?
+  lotArea      Float?
+  lotAreaUnit  AreaUnit?
+  bedrooms     Int?
+  bathrooms    Int?
+  toilettes    Int?
+  ambientes    Int?
+  garages      Int?
+  hasStorage   Boolean?
+
+  features     Json?
+  featuresNotes String?
+
+  views        Int         @default(0)
+  clicksPhone  Int         @default(0)
+  clicksWhatsApp Int       @default(0)
+  shares       Int         @default(0)
+  formSubmits  Int         @default(0)
+  conversionRate Float     @default(0)
+  trafficSource String?
+
+  authorId     Int
+  author       User        @relation("PublicationAuthor", fields: [authorId], references: [id])
+
+  companyId    Int?
+  company      User?       @relation("PublicationCompany", fields: [companyId], references: [id])
+
+  media        PublicationMedia[]
+  leads        Lead[]
+  history      PublicationHistory[]
+  favorites    Favorite[]
+
+  // Contacto
+  contactPhones   String[] @default([])
+  contactEmail    String?
+  contactWhatsapp String?
+  officeHours     String?
+  visitMethod     String?
+  visitCalendarUrl String?
+
+  // Comercial
+  commissionPercent Float?
+  exclusive         Boolean  @default(false)
+  originChannel     String?
+  utmCampaign       String?
+  marketplaces      Json?
+}
+
+model PublicationMedia {
+  id             Int          @id @default(autoincrement())
+  publicationId  Int
+  publication    Publication   @relation(fields: [publicationId], references: [id])
+  url            String
+  kind           MediaKind
+  caption        String?
+  ordering       Int          @default(0)
+  watermark      Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+}
+
+model PublicationHistory {
+  id             Int          @id @default(autoincrement())
+  publicationId  Int
+  publication    Publication   @relation(fields: [publicationId], references: [id])
+  timestamp      DateTime     @default(now())
+  action         String
+  actorId        Int?
+  actor          User?        @relation("PublicationHistoryActor", fields: [actorId], references: [id])
+  data           Json?
+}
+
+model Lead {
+  id             Int          @id @default(autoincrement())
+  createdAt      DateTime     @default(now())
+  publicationId  Int
+  publication    Publication   @relation(fields: [publicationId], references: [id])
+  name           String
+  email          String?
+  phone          String?
+  message        String?
+  consent        Boolean      @default(false)
+  channel        String?
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
+  status         String       @default("new")
+  assigneeId     Int?
+  assignee       User?        @relation("LeadAssignee", fields: [assigneeId], references: [id])
+  referer        String?
+  traceId        String?
+  slaDueAt       DateTime?
+  firstResponseAt DateTime?
+  closedAt       DateTime?
+  notes          String?
+  idempotencyKey String? @unique
+}
+
+model Session {
+  id         Int      @id @default(autoincrement())
+  jti        String   @unique
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id])
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @updatedAt
+  ip         String?
+  userAgent  String?
+  revoked    Boolean  @default(false)
+}
+
+model PasswordResetToken {
+  id         Int      @id @default(autoincrement())
+  token      String   @unique
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id])
+  expiresAt  DateTime
+  used       Boolean  @default(false)
+}
+
+model ApiKey {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+  key       String   @unique
+  companyId Int
+  company   User     @relation("UserApiKeys", fields: [companyId], references: [id])
+  scopes    String[]
+  active    Boolean  @default(true)
+}
+
+model WebhookEndpoint {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  companyId  Int
+  company    User     @relation(fields: [companyId], references: [id])
+  url        String
+  secret     String
+  active     Boolean  @default(true)
+  events     String[]
+  algo       String   @default("sha256")
+  sigHeader  String   @default("X-Webhook-Signature")
+  tsHeader   String   @default("X-Webhook-Timestamp")
+  clockSkewSec Int    @default(300)
+  webhookEvents WebhookEvent[]
+}
+
+model WebhookEvent {
+  id            Int      @id @default(autoincrement())
+  createdAt     DateTime @default(now())
+  deliveredAt   DateTime?
+  companyId     Int
+  endpointId    Int
+  endpoint      WebhookEndpoint @relation(fields: [endpointId], references: [id])
+  eventType     String
+  payload       Json
+  status        String   @default("pending") // pending|retrying|delivered|failed
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastError     String?
+  // Tracking request/response details
+  requestHeaders  Json?
+  responseStatus  Int?
+  responseHeaders Json?
+  responseBody    String?
+}
+
+model SavedSearch {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  user          User     @relation(fields: [userId], references: [id])
+  name          String?
+  params        Json
+  notifyEmail   Boolean  @default(true)
+  notifyPush    Boolean  @default(false)
+  frequency     String?  // immediate, daily, weekly
+  lastRunAt     DateTime?
+  lastNotifiedAt DateTime?
+  createdAt     DateTime @default(now())
+}
+
+// Auditoría general
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  timestamp  DateTime @default(now())
+  actorId    Int?
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  ip         String?
+  userAgent  String?
+  metadata   Json?
+}
+
+// Eventos de sistema (errores, colas, tiempos, límites)
+model SystemEvent {
+  id         Int      @id @default(autoincrement())
+  timestamp  DateTime @default(now())
+  level      String
+  code       String?
+  message    String
+  details    Json?
+  traceId    String?
+  latencyMs  Int?
+  queue      String?
+}
+
+// Moderación y reportes
+model UserReport {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  reporterId Int?
+  reporter   User?    @relation(fields: [reporterId], references: [id])
+  type       String   // spam|duplicado|datos_erroneos|otro
+  message    String?
+  publicationId Int?
+  mediaId    Int?
+  status     String   @default("open") // open|reviewed|dismissed
+  reviewItems ReviewItem[]
+}
+
+model ReviewItem {
+  id            Int      @id @default(autoincrement())
+  createdAt     DateTime @default(now())
+  status        String   @default("PENDING") // PENDING|APPROVED|REJECTED
+  reason        String?
+  reviewerId    Int?
+  reviewer      User?    @relation("UserReviewedItems", fields: [reviewerId], references: [id])
+  publicationId Int?
+  mediaId       Int?
+  reportId      Int?
+  report        UserReport? @relation(fields: [reportId], references: [id])
+}
+
+// Tablero de soporte
+model Incident {
+  id          Int      @id @default(autoincrement())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  companyId   Int?
+  company     User?    @relation(fields: [companyId], references: [id])
+  type        String   // publication|integration|api|otro
+  severity    String   // low|medium|high|critical
+  status      String   @default("open") // open|in_progress|resolved|closed
+  title       String
+  description String?
+  createdById Int?
+  createdBy   User?    @relation("IncidentCreatedBy", fields: [createdById], references: [id])
+  assignedToId Int?
+  assignedTo   User?   @relation("IncidentAssignedTo", fields: [assignedToId], references: [id])
+}
+
+model Favorite {
+  id             Int      @id @default(autoincrement())
+  createdAt      DateTime @default(now())
+  userId         Int
+  user           User     @relation(fields: [userId], references: [id])
+  publicationId  Int
+  publication    Publication @relation(fields: [publicationId], references: [id])
+
+  @@unique([userId, publicationId])
+}
+
+// Notificaciones y plantillas
+model NotificationTemplate {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  companyId  Int?
+  company    User?    @relation(fields: [companyId], references: [id])
+  type       String   // lead.new|publication.approved|publication.expiring|sale.closed
+  channel    String   // email|push|in_app
+  subject    String?
+  body       String
+  active     Boolean  @default(true)
+}
+
+model NotificationPreference {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id])
+  email      Boolean  @default(true)
+  push       Boolean  @default(false)
+  inApp      Boolean  @default(true)
+  quietStart Int?
+  quietEnd   Int?
+  dailyDigest Boolean @default(false)
+  weeklyDigest Boolean @default(false)
+}
+
+model Notification {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  userId     Int?
+  user       User?    @relation(fields: [userId], references: [id])
+  companyId  Int?
+  company    User?    @relation("CompanyNotifications", fields: [companyId], references: [id])
+  type       String
+  channel    String
+  payload    Json
+  delivered  Boolean  @default(false)
+  read       Boolean  @default(false)
+}
+
+model ExchangeRate {
+  id         Int      @id @default(autoincrement())
+  base       String
+  quote      String
+  rate       Float
+  updatedAt  DateTime @updatedAt
+  @@unique([base, quote])
+}
+
+enum PubStatus {
+  DRAFT
+  REVIEW
+  ACTIVE
+  PAUSED
+  RESERVED
+  SOLD
+  RENTED
+  EXPIRED
+}
+
+enum PubPriority {
+  NORMAL
+  FEATURED
+  PREMIUM
+}
+
+enum PricePeriod {
+  MENSUAL
+  TOTAL
+  POR_M2
+}
+
+enum Operation {
+  VENTA
+  ALQUILER
+  TEMPORAL
+  PERMUTA
+  PREVENTA
+  ANTICRETICO
+}
+
+enum PropertyType {
+  DEPARTAMENTO
+  CASA
+  PH
+  TERRENO
+  OFICINA
+  LOCAL
+  DEPOSITO
+  COCHERA
+  CAMPO
+  HOTEL
+  INDUSTRIAL
+  OTROS
+}
+
+enum AreaUnit {
+  M2
+  HA
+}
+
+enum PropertyCondition {
+  A_ESTR
+  EN_CONSTRUCCION
+  REFACCIONADO
+  USADO
+}
+
+enum MaterialQuality {
+  BAJA
+  MEDIA
+  ALTA
+  PREMIUM
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+  TOUR360
+  PLAN
+  DOC
+}

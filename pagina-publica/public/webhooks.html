@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Webhook Receiver Demo</title>
+    <style>
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Arial; background:#f7fafc; margin:0; padding:24px; color:#0f172a }
+      .card{ background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:16px; max-width:1000px; margin:0 auto }
+      .row{ display:flex; align-items:center; gap:12px; margin-bottom:12px }
+      .list{ margin-top:12px }
+      .item{ border:1px solid #e2e8f0; border-radius:10px; padding:12px; background:#fff; margin-bottom:10px }
+      pre{ background:#0b1220; color:#cbd5e1; padding:12px; border-radius:8px; overflow:auto }
+      code{ background:#e2e8f0; padding:2px 4px; border-radius:4px }
+      input,button{ font:inherit }
+      input{ border:1px solid #cbd5e1; border-radius:8px; padding:6px 10px }
+      button{ background:#0ea5e9; color:#fff; border:none; border-radius:8px; padding:6px 10px; cursor:pointer }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1 style="margin:0 0 8px 0">Demo receptor de Webhooks</h1>
+      <div class="row">
+        <div>Endpoint:</div>
+        <code>POST http://localhost:4100/webhook</code>
+      </div>
+      <div class="row">
+        <div>Opcional secreto (firma HMAC):</div>
+        <code>?secret=TU_SECRETO</code>
+      </div>
+      <div class="row">
+        <div>Headers esperados:</div>
+        <code>X-Webhook-Timestamp</code>, <code>X-Webhook-Signature</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Id</code>
+      </div>
+      <div class="row">
+        <button id="refresh">Actualizar</button>
+      </div>
+      <div id="list" class="list"></div>
+    </div>
+
+    <script>
+      async function load(){
+        const r = await fetch('/_events?_=' + Date.now());
+        const data = await r.json();
+        const list = document.getElementById('list');
+        list.innerHTML = '';
+        (data.events || []).forEach(ev => {
+          const div = document.createElement('div');
+          div.className = 'item';
+          div.innerHTML = `
+            <div><strong>#${ev.id}</strong> · <em>${ev.type}</em> · ${new Date(ev.timestamp).toLocaleString()}</div>
+            <div style="margin-top:6px"><strong>Payload</strong></div>
+            <pre>${escape(JSON.stringify(ev.payload, null, 2))}</pre>
+          `;
+          list.appendChild(div);
+        });
+      }
+      document.getElementById('refresh').addEventListener('click', load);
+      load();
+      setInterval(load, 5000);
+      function escape(s){
+        return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;' }[c]));
+      }
+    </script>
+  </body>
+  </html>
+

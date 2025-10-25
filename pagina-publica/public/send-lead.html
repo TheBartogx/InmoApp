@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Enviar Lead - Demo</title>
+    <style>
+      body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Arial;background:#f7fafc;margin:0;padding:24px;color:#0f172a}
+      .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;max-width:600px;margin:0 auto}
+      .row{display:grid;gap:8px;margin-bottom:8px}
+      input,textarea,button{font:inherit}
+      input,textarea{border:1px solid #cbd5e1;border-radius:8px;padding:8px}
+      button{background:#22c55e;color:#fff;border:none;border-radius:8px;padding:8px 12px;cursor:pointer}
+      .note{color:#475569;font-size:12px}
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1 style="margin:0 0 8px 0">Enviar Lead</h1>
+      <div class="note">Este formulario envía un lead a /api/v1/leads con tu API Key y publicationId.</div>
+      <div class="row"><input id="pub" placeholder="Publication ID" value="1" /></div>
+      <div class="row"><input id="key" placeholder="API Key" value="" /></div>
+      <div class="row"><input id="name" placeholder="Nombre" value="" /></div>
+      <div class="row"><input id="email" placeholder="Email" value="" /></div>
+      <div class="row"><input id="phone" placeholder="Teléfono" value="" /></div>
+      <div class="row"><textarea id="msg" rows="3" placeholder="Mensaje">Hola, me interesa esta publicación.</textarea></div>
+      <div class="row"><button id="send">Enviar</button></div>
+      <div id="status" class="note"></div>
+    </div>
+    <script>
+      document.getElementById('send').addEventListener('click', async function(){
+        const publicationId = Number(document.getElementById('pub').value);
+        const apiKey = document.getElementById('key').value;
+        const name = document.getElementById('name').value;
+        const email = document.getElementById('email').value;
+        const phone = document.getElementById('phone').value;
+        const message = document.getElementById('msg').value;
+        const status = document.getElementById('status');
+        status.textContent = 'Enviando...';
+        try {
+          const url = 'http://localhost:4000/api/v1/leads?apiKey=' + encodeURIComponent(apiKey);
+          const r = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-API-Version':'1' }, body: JSON.stringify({ publicationId, name, email, phone, message, consent:true, utmSource:'embed', utmMedium:'demo' }) });
+          if (!r.ok) throw new Error('Error ' + r.status);
+          status.textContent = 'Lead enviado correctamente';
+        } catch (e) {
+          status.textContent = 'Error: ' + e.message;
+        }
+      });
+    </script>
+  </body>
+  </html>
+

@@ -1,0 +1,278 @@
+import http from "http";
+import { Server } from "socket.io";
+import app from "./app";
+import { ENV } from "./env";
+import { prisma } from "./db";
+import * as cookie from "cookie";
+import { sendPublicationEvent } from "./utils/webhooks";
+import jwt from "jsonwebtoken";
+
+// ================================
+// 🔌 Listas en memoria de usuarios online
+// ================================
+const onlineUsers = new Map<number, string>(); // userId → socket.id
+
+// ================================
+// 🚀 Inicialización del servidor HTTP + Socket.IO
+// ================================
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: {
+    origin: ["http://localhost:5173"], // Frontend
+    credentials: true,
+  },
+});
+
+// ================================
+// 🔐 Middleware de autenticación opcional y tolerante
+// ================================
+io.use((socket, next) => {
+  try {
+    // 👇 Log de depuración
+    console.log("🍪 Headers del socket:", socket.handshake?.headers);
+    console.log("🍪 Cookies recibidas:", socket.handshake?.headers?.cookie);
+
+    const rawCookies = socket.handshake?.headers?.cookie as string;
+
+
+    // ⚠️ Si no hay cookies, seguir como invitado sin error
+    if (!rawCookies || typeof rawCookies !== "string") {
+      (socket as any).userId = null;
+      return next();
+    }
+
+    let parsedCookies: Record<string, string> = {};
+
+    try {
+      // Normalizamos el header y evitamos errores por espacios
+      const cleanCookies = rawCookies.trim().replace(/; +/g, "; ");
+      parsedCookies = cookie.parse(cleanCookies) as Record<string, string>;
+    } catch (err) {
+      console.warn("⚠️ Error parseando cookies del socket:", err);
+    }
+
+
+
+    const token = parsedCookies?.token;
+    if (!token) {
+      (socket as any).userId = null;
+      return next();
+    }
+
+    try {
+      const payload = jwt.verify(token, ENV.JWT_SECRET) as { id: number };
+      console.log("✅ JWT válido, ID:", payload.id);
+      (socket as any).userId = payload.id;
+    } catch (jwtErr) {
+      console.warn("⚠️ Token JWT inválido o expirado:", jwtErr);
+      (socket as any).userId = null;
+    }
+
+
+    next();
+  } catch (err) {
+    console.warn("⚠️ Error en auth de socket (capturado globalmente):", err);
+    (socket as any).userId = null;
+    next();
+  }
+});
+
+
+
+// ================================
+// 📡 Evento principal de conexión
+// ================================
+io.on("connection", async (socket) => {
+  const userId: number | null = (socket as any).userId ?? null;
+
+  if (userId) {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, role: true },
+      });
+
+      if (user) {
+        onlineUsers.set(user.id, socket.id);
+        console.log(`✅ ${user.name} (${user.role}) conectado`);
+        await broadcastPresence();
+      }
+    } catch (err) {
+      console.error("❌ Error al registrar conexión:", err);
+    }
+  } else {
+    console.log("👤 Invitado conectado al socket");
+  }
+
+  // ================================
+  // ✉️ Unirse a sala
+  // ================================
+  socket.on("chat:join", ({ roomId }) => {
+    socket.join(roomId);
+  });
+
+  // ================================
+  // 💬 Enviar mensaje
+  // ================================
+  socket.on(
+    "chat:message",
+    async ({
+      roomId,
+      content,
+      guestId,
+    }: {
+      roomId: string;
+      content: string;
+      guestId?: string;
+    }) => {
+      try {
+        const sender = userId
+          ? await prisma.user.findUnique({
+            where: { id: userId },
+            select: { id: true, name: true, role: true },
+          })
+          : null;
+
+        const senderType = sender
+          ? sender.role === "SOPORTE" || sender.role === "ADMIN"
+            ? "AGENT"
+            : "USER"
+          : "GUEST";
+
+        const message = await prisma.message.create({
+          data: {
+            roomId,
+            content,
+            senderType: senderType as any,
+            userId: userId ?? null,
+            guestId: userId ? null : guestId,
+            senderName: sender ? sender.name : "Invitado",
+          },
+        });
+
+        const payload = {
+          ...message,
+          senderName: sender?.name || message.senderName || "Invitado",
+        };
+
+        io.to(roomId).emit("chat:message", payload);
+      } catch (err) {
+        console.error("❌ Error al guardar mensaje:", err);
+      }
+    }
+  );
+
+  // ================================
+  // ✍️ Indicador de escritura
+  // ================================
+  socket.on("chat:typing", ({ roomId, typing }) => {
+    socket.to(roomId).emit("chat:typing", { roomId, typing });
+  });
+
+  // ================================
+  // 🔌 Desconexión
+  // ================================
+  socket.on("disconnect", async (reason: string) => {
+    if (userId) {
+      if (onlineUsers.has(userId)) {
+        onlineUsers.delete(userId);
+        console.log(`❌ Usuario desconectado [${userId}] (${reason})`);
+        await broadcastPresence();
+      }
+    } else {
+      console.log("👋 Invitado desconectado del socket");
+    }
+  });
+});
+
+// ================================
+// 📣 Emitir lista global de usuarios conectados
+// ================================
+async function broadcastPresence() {
+  try {
+    // Todos los usuarios
+    const all = await prisma.user.findMany({
+      select: { id: true, name: true, role: true },
+    });
+
+    // Marcar online los que estén conectados
+    const result = all.map((u) => ({
+      ...u,
+      online: onlineUsers.has(u.id),
+    }));
+
+    io.emit("presence:update", result);
+  } catch (err) {
+    console.error("⚠️ Error emitiendo presencia:", err);
+  }
+}
+
+// ================================
+// 🚀 Arranque del servidor
+// ================================
+server.listen(ENV.PORT, () => {
+  console.log(`🚀 Servidor activo en http://localhost:${ENV.PORT}`);
+});
+
+export { io, onlineUsers };
+
+// ------------------------
+// Simple scheduler: activate scheduled publications
+// ------------------------
+async function schedulerTick() {
+  try {
+    const now = new Date();
+    const pubs = await prisma.publication.findMany({
+      where: { scheduledAt: { lte: now }, status: { in: ["REVIEW", "DRAFT"] as any } },
+      select: { id: true, companyId: true },
+      take: 50,
+    });
+    if (!pubs.length) return;
+    for (const p of pubs) {
+      const updated = await prisma.publication.update({ where: { id: p.id }, data: { status: "ACTIVE" as any, publishedAt: now, scheduledAt: null } });
+      await prisma.publicationHistory.create({ data: { publicationId: p.id, action: "scheduled_activate", actorId: null } });
+      if (updated.companyId) await sendPublicationEvent(updated.companyId, 'publication.scheduled_activated', { id: updated.id });
+    }
+  } catch (err) {
+    console.warn("Scheduler error", err);
+  }
+}
+setInterval(schedulerTick, 60 * 1000);
+
+// ------------------------
+// Saved searches runner (immediate)
+// ------------------------
+async function savedSearchTick() {
+  try {
+    const since = new Date(Date.now() - 10 * 60 * 1000);
+    const searches = await prisma.savedSearch.findMany({ where: { frequency: "immediate" } });
+    for (const ss of searches) {
+      const params: any = ss.params || {};
+      const where: any = { status: "ACTIVE", updatedAt: { gte: ss.lastRunAt || since } };
+      if (params.q) where.OR = [{ title: { contains: params.q, mode: "insensitive" } }, { city: { contains: params.q, mode: "insensitive" } }];
+      if (params.operation) where.operation = params.operation;
+      if (params.type) where.type = params.type;
+      if (params.city) where.city = params.city;
+      if (params.priceMin || params.priceMax) where.price = { gte: params.priceMin ? Number(params.priceMin) : undefined, lte: params.priceMax ? Number(params.priceMax) : undefined };
+      const matches = await prisma.publication.findMany({ where, select: { id: true, title: true } });
+      if (matches.length) {
+        console.log(`[alerts] user:${ss.userId} matches:${matches.length}`);
+        // TODO: obtener email del usuario para enviar email real
+        const user = await prisma.user.findUnique({ where: { id: ss.userId }, select: { email: true } });
+        if (ss.notifyEmail && user?.email) {
+          // placeholder: console log en vez de enviar real
+          console.log(`[email] to=${user.email} subject="Nuevas coincidencias"`);
+        }
+        if (ss.notifyPush) {
+          console.log(`[push] user=${ss.userId} Nuevas coincidencias`);
+        }
+        await prisma.savedSearch.update({ where: { id: ss.id }, data: { lastRunAt: new Date(), lastNotifiedAt: new Date() } });
+      }
+    }
+  } catch (err) {
+    console.warn("SavedSearch runner error", err);
+  }
+}
+setInterval(savedSearchTick, 10 * 60 * 1000);
+
